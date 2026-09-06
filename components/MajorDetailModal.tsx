@@ -32,7 +32,16 @@ export default function MajorDetailModal({ major, onClose }: MajorDetailModalPro
 
   const handleStartInterview = () => {
     onClose();
-    router.push(`/interview?majorId=${major.id}`);
+    // Check if user is logged in via session cookie
+    fetch('/api/auth/session').then(r => r.json()).then(data => {
+      if (data.user) {
+        router.push(`/interview?majorId=${major.id}`);
+      } else {
+        router.push(`/auth/login?redirect=/interview?majorId=${major.id}`);
+      }
+    }).catch(() => {
+      router.push(`/auth/login?redirect=/interview?majorId=${major.id}`);
+    });
   };
 
   return (

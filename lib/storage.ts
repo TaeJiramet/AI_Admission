@@ -1,6 +1,54 @@
 import { Major, ApplicationRecord } from '@/types';
 import { MAJORS_DATA } from '@/data/majors';
 
+// Server-side functions to fetch from SQLite API
+export async function fetchMajorsFromAPI(): Promise<Major[]> {
+  try {
+    const res = await fetch('/api/majors');
+    const data = await res.json();
+    return data.majors || [];
+  } catch {
+    return MAJORS_DATA;
+  }
+}
+
+export async function fetchApplicationsFromAPI(): Promise<ApplicationRecord[]> {
+  try {
+    const res = await fetch('/api/interview/results');
+    const data = await res.json();
+    if (!data.results) return [];
+    return data.results.map((r: Record<string, unknown>) => ({
+      id: `TCAS-AI-${String(r.id).padStart(6, '0')}`,
+      studentId: r.student_id,
+      applicantName: r.student_name,
+      applicantEmail: r.student_email,
+      schoolName: r.student_school || '',
+      bioNote: r.bio_note || '',
+      majorId: r.major_id,
+      majorTitle: r.major_title,
+      faculty: r.major_faculty,
+      overallScore: r.overall_score,
+      scores: {
+        motivation: r.motivation_score,
+        knowledge: r.knowledge_score,
+        communication: r.communication_score,
+        problemSolving: r.problem_solving_score,
+      },
+      qaTranscripts: JSON.parse(r.qa_transcripts as string || '[]'),
+      aiSummary: r.ai_summary || '',
+      strengths: r.strengths ? JSON.parse(r.strengths as string) : [],
+      recommendations: r.recommendations ? JSON.parse(r.recommendations as string) : [],
+      teacherNotes: r.teacher_notes || undefined,
+      recordingPath: (r.recording_path as string) || undefined,
+      questionAudios: r.question_audios ? JSON.parse(r.question_audios as string) : undefined,
+      status: r.status as 'passed' | 'review' | 'failed',
+      timestamp: r.created_at || '',
+    }));
+  } catch {
+    return [];
+  }
+}
+
 const STORAGE_KEYS = {
   MAJORS: 'tcas_ai_majors_v1',
   APPLICATIONS: 'tcas_ai_applications_v1',

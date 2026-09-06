@@ -32,18 +32,12 @@ import {
   Zap,
   Activity,
   Video,
-  Play,
-  Pause,
-  ListPlus
+  ListPlus,
+  Shield,
+  ArrowLeft
 } from 'lucide-react';
 import { Major, ApplicationRecord } from '@/types';
 import InterviewRecordingPlayer from '@/components/InterviewRecordingPlayer';
-import { 
-  getMajorsFromStorage, 
-  getApplicationsFromStorage, 
-  updateMajorQuestions, 
-  updateApplicationStatusInStorage 
-} from '@/lib/storage';
 
 const QUICK_FEEDBACK_TAGS = [
   "⭐ แนะนำให้ทุนการศึกษาเรียนดี",
@@ -91,6 +85,9 @@ const AI_SUGGESTED_QUESTIONS: Record<string, string[]> = {
 export default function FacultyDashboardPage() {
   const router = useRouter();
 
+  // Current user state (for admin role detection)
+  const [currentUser, setCurrentUser] = useState<{ role: string; name: string } | null>(null);
+
   // Active Tab: 'candidates' | 'questions'
   const [activeTab, setActiveTab] = useState<'candidates' | 'questions'>('candidates');
 
@@ -106,9 +103,6 @@ export default function FacultyDashboardPage() {
   // Copy email state
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Audio Playback Simulation State
-  const [playingQaIndex, setPlayingQaIndex] = useState<number | null>(null);
-  const [playProgress, setPlayProgress] = useState<number>(0);
 
   // Teacher note form inside modal
   const [teacherNoteInput, setTeacherNoteInput] = useState('');
@@ -129,37 +123,59 @@ export default function FacultyDashboardPage() {
   const [questionsEditList, setQuestionsEditList] = useState<string[]>([]);
   const [newQuestionInput, setNewQuestionInput] = useState('');
 
-  // Load Data on Mount
+  // Load Data on Mount from SQLite API
   useEffect(() => {
-    const apps = getApplicationsFromStorage();
-    const majors = getMajorsFromStorage();
-    setApplications(apps);
-    setMajorsList(majors);
+    // Check session for role
+    fetch('/api/auth/session').then(r => r.json()).then(data => {
+      if (data.user) setCurrentUser(data.user);
+    }).catch(() => {});
 
-    if (majors.length > 0) {
-      setSelectedMajorForEdit(majors[0]);
-      setQuestionsEditList(majors[0].interviewQuestions || []);
-    }
+    // Load applications from SQLite
+    fetch('/api/interview/results').then(r => r.json()).then(data => {
+      if (data.results) {
+        const mapped: ApplicationRecord[] = data.results.map((r: Record<string, unknown>) => ({
+          id: `TCAS-AI-${String(r.id).padStart(6, '0')}`,
+          studentId: r.student_id,
+          applicantName: r.student_name,
+          applicantEmail: r.student_email,
+          schoolName: r.student_school || '',
+          bioNote: r.bio_note || '',
+          majorId: r.major_id,
+          majorTitle: r.major_title,
+          faculty: r.major_faculty,
+          overallScore: r.overall_score,
+          scores: {
+            motivation: r.motivation_score,
+            knowledge: r.knowledge_score,
+            communication: r.communication_score,
+            problemSolving: r.problem_solving_score,
+          },
+          qaTranscripts: JSON.parse(r.qa_transcripts as string || '[]'),
+          aiSummary: r.ai_summary || '',
+          strengths: r.strengths ? JSON.parse(r.strengths as string) : [],
+          recommendations: r.recommendations ? JSON.parse(r.recommendations as string) : [],
+          teacherNotes: r.teacher_notes || undefined,
+          recordingPath: (r.recording_path as string) || undefined,
+          questionAudios: r.question_audios ? JSON.parse(r.question_audios as string) : undefined,
+          status: r.status as 'passed' | 'review' | 'failed',
+          timestamp: r.created_at || '',
+        }));
+        setApplications(mapped);
+      }
+    }).catch(console.error);
+
+    // Load majors from SQLite
+    fetch('/api/majors').then(r => r.json()).then(data => {
+      if (data.majors) {
+        setMajorsList(data.majors);
+        if (data.majors.length > 0) {
+          setSelectedMajorForEdit(data.majors[0]);
+          setQuestionsEditList(data.majors[0].interviewQuestions || []);
+        }
+      }
+    }).catch(console.error);
   }, []);
 
-  // Simulator Interval for QA Audio Player
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (playingQaIndex !== null) {
-      interval = setInterval(() => {
-        setPlayProgress((prev) => {
-          if (prev >= 100) {
-            setPlayingQaIndex(null);
-            return 0;
-          }
-          return prev + 4; // increment speed
-        });
-      }, 120);
-    } else {
-      setPlayProgress(0);
-    }
-    return () => clearInterval(interval);
-  }, [playingQaIndex]);
 
   const showNotification = (msg: string) => {
     setToastMessage(msg);
@@ -183,6 +199,14 @@ export default function FacultyDashboardPage() {
     const separator = teacherNoteInput.trim() === '' ? '' : '\n';
     setTeacherNoteInput(prev => `${prev}${separator}${tag}`);
     showNotification(`เพิ่มบันทึกด่วน: "${tag}"`);
+  };
+
+  // Logout handler
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const handleLogout = async () => {
+    await fetch('/api/auth/session', { method: 'DELETE' });
+    localStorage.removeItem('tcas_user');
+    router.push('/');
   };
 
   // Filtered Applications
@@ -240,14 +264,40 @@ export default function FacultyDashboardPage() {
     setQuestionsEditList(updated);
   };
 
-  // Save Questions
-  const handleSaveQuestions = () => {
+  // Save Questions via API
+  const handleSaveQuestions = async () => {
     if (!selectedMajorForEdit) return;
-    updateMajorQuestions(selectedMajorForEdit.id, questionsEditList);
-    
-    const updatedMajors = getMajorsFromStorage();
-    setMajorsList(updatedMajors);
-    showNotification(`บันทึกชุดคำถามสัมภาษณ์ AI สาขา ${selectedMajorForEdit.title} สำเร็จ!`);
+    try {
+      const res = await fetch('/api/majors', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: selectedMajorForEdit.id,
+          interviewQuestions: questionsEditList,
+          title: selectedMajorForEdit.title,
+          faculty: selectedMajorForEdit.faculty,
+          degree: selectedMajorForEdit.degree,
+          seats: selectedMajorForEdit.seats,
+          minGpax: selectedMajorForEdit.minGpax,
+          duration: selectedMajorForEdit.duration,
+          tuitionFee: selectedMajorForEdit.tuitionFee,
+          videoUrl: selectedMajorForEdit.videoUrl,
+          description: selectedMajorForEdit.description,
+          highlights: selectedMajorForEdit.highlights,
+          qualifications: selectedMajorForEdit.qualifications,
+          careerPaths: selectedMajorForEdit.careerPaths,
+          tags: selectedMajorForEdit.tags,
+          status: selectedMajorForEdit.status,
+        }),
+      });
+      if (res.ok) {
+        const data = await fetch('/api/majors').then(r => r.json());
+        if (data.majors) setMajorsList(data.majors);
+        showNotification(`บันทึกชุดคำถามสัมภาษณ์ AI สาขา ${selectedMajorForEdit.title} สำเร็จ!`);
+      }
+    } catch {
+      showNotification('เกิดข้อผิดพลาดในการบันทึก');
+    }
   };
 
   // Prompt Confirmation Before Status Change
@@ -260,24 +310,57 @@ export default function FacultyDashboardPage() {
     setConfirmModal({ show: true, status, title });
   };
 
-  // Execute Confirmed Decision -> Automatically closes candidate detail modal & returns to main candidate list!
-  const executeStatusChange = () => {
+  // Execute Confirmed Decision via API
+  const executeStatusChange = async () => {
     if (!selectedApp || !confirmModal) return;
     const { status } = confirmModal;
     const targetCandidateName = selectedApp.applicantName;
 
-    updateApplicationStatusInStorage(selectedApp.id, status, teacherNoteInput);
+    try {
+      // Extract numeric ID from TCAS-AI-XXXXXX format
+      const numericId = parseInt(selectedApp.id.replace('TCAS-AI-', ''), 10);
+      const res = await fetch(`/api/interview/results/${numericId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, teacherNotes: teacherNoteInput }),
+      });
 
-    // Refresh state
-    const refreshed = getApplicationsFromStorage();
-    setApplications(refreshed);
+      if (res.ok) {
+        // Refresh state from API
+        const data = await fetch('/api/interview/results').then(r => r.json());
+        if (data.results) {
+          const mapped = data.results.map((r: Record<string, unknown>) => ({
+            id: `TCAS-AI-${String(r.id).padStart(6, '0')}`,
+            studentId: r.student_id,
+            applicantName: r.student_name,
+            applicantEmail: r.student_email,
+            schoolName: r.student_school || '',
+            bioNote: r.bio_note || '',
+            majorId: r.major_id,
+            majorTitle: r.major_title,
+            faculty: r.major_faculty,
+            overallScore: r.overall_score,
+            scores: { motivation: r.motivation_score, knowledge: r.knowledge_score, communication: r.communication_score, problemSolving: r.problem_solving_score },
+            qaTranscripts: JSON.parse(r.qa_transcripts as string || '[]'),
+            aiSummary: r.ai_summary || '',
+            strengths: r.strengths ? JSON.parse(r.strengths as string) : [],
+            recommendations: r.recommendations ? JSON.parse(r.recommendations as string) : [],
+            teacherNotes: r.teacher_notes || undefined,
+            status: r.status as 'passed' | 'review' | 'failed',
+            timestamp: r.created_at || '',
+          }));
+          setApplications(mapped);
+        }
+      }
+    } catch {
+      showNotification('เกิดข้อผิดพลาดในการอัปเดต');
+    }
 
-    // Automatically close both modals to return directly to the main candidates list!
     setSelectedApp(null);
     setConfirmModal(null);
 
     const label = status === 'passed' ? 'ผ่านการสัมภาษณ์' : status === 'review' ? 'รอการพิจารณา' : 'ไม่ผ่านการสัมภาษณ์';
-    showNotification(`บันทึกการประเมินของ "${targetCandidateName}" เป็น "${label}" เรียบร้อยแล้ว (กลับสู่หน้ารายชื่อ)`);
+    showNotification(`บันทึกการประเมินของ "${targetCandidateName}" เป็น "${label}" เรียบร้อยแล้ว`);
   };
 
   // Generate beautiful background avatar gradients
@@ -341,8 +424,18 @@ export default function FacultyDashboardPage() {
               </div>
             </div>
 
+            {/* Admin Portal button - shown only when admin views as teacher */}
+            {currentUser?.role === 'admin' && (
+              <button
+                onClick={() => router.push('/admin')}
+                className="text-xs bg-purple-600 hover:bg-purple-500 text-white font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-2 shadow-md shadow-purple-600/20"
+              >
+                <ArrowLeft size={14} /> กลับหน้าแอดมิน (Admin Portal)
+              </button>
+            )}
+
             <button
-              onClick={() => router.push('/')}
+              onClick={() => setShowLogoutConfirm(true)}
               className="text-xs bg-slate-900 hover:bg-slate-850 hover:text-white border border-slate-800 hover:border-slate-700 text-slate-300 font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5"
             >
               <LogOut size={13} /> ออกจากระบบ
@@ -833,10 +926,7 @@ export default function FacultyDashboardPage() {
               </div>
 
               <button
-                onClick={() => {
-                  setSelectedApp(null);
-                  setPlayingQaIndex(null);
-                }}
+                onClick={() => setSelectedApp(null)}
                 className="p-2 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition flex-shrink-0"
               >
                 <X size={20} />
@@ -1029,8 +1119,6 @@ export default function FacultyDashboardPage() {
 
                   <div className="space-y-4">
                     {selectedApp.qaTranscripts?.map((qa, idx) => {
-                      const isThisPlaying = playingQaIndex === idx;
-                      
                       return (
                         <div key={idx} className="bg-slate-950 rounded-xl border border-slate-850 overflow-hidden">
                           
@@ -1047,68 +1135,51 @@ export default function FacultyDashboardPage() {
                             </div>
                           </div>
 
-                          {/* Answer and Audio Wave Simulation */}
+                          {/* Answer and Audio Playback */}
                           <div className="p-4 bg-slate-950/40 space-y-4">
                             
-                            {/* Visual Simulated Audio Playback Strip */}
-                            <div className="bg-slate-900/50 border border-slate-850 p-3 rounded-xl flex items-center justify-between gap-4">
-                              <div className="flex items-center gap-2.5">
-                                <button
-                                  onClick={() => {
-                                    if (isThisPlaying) {
-                                      setPlayingQaIndex(null);
-                                    } else {
-                                      setPlayingQaIndex(idx);
-                                      setPlayProgress(0);
-                                    }
-                                  }}
-                                  className={`w-8 h-8 rounded-full flex items-center justify-center transition flex-shrink-0 ${
-                                    isThisPlaying 
-                                      ? 'bg-red-500 text-white shadow-md shadow-red-950/20' 
-                                      : 'bg-indigo-600 text-white hover:bg-indigo-500 shadow-md shadow-indigo-950/20'
-                                  }`}
-                                >
-                                  {isThisPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} className="ml-0.5" fill="currentColor" />}
-                                </button>
-                                <div>
-                                  <span className="text-[10px] font-bold text-slate-300 block">
-                                    {isThisPlaying ? 'กำลังเล่นเสียงตอบผู้สมัคร...' : 'บันทึกคำพูดผู้สมัคร (Voice Track)'}
+                            {/* Per-question audio player (if available), else fall back to main recording */}
+                            {selectedApp.questionAudios?.[idx] ? (
+                              <div className="bg-slate-900/50 border border-slate-850 p-3 rounded-xl space-y-2">
+                                <div className="flex items-center gap-2.5 mb-1">
+                                  <Volume2 size={14} className="text-indigo-400" />
+                                  <span className="text-[10px] font-bold text-slate-300">
+                                    เสียงบันทึกคำตอบผู้สมัคร (ข้อที่ {idx + 1})
                                   </span>
-                                  <span className="text-[9px] text-slate-500 block">ถอดเสียงจากเครื่องบันทึกไมค์คอมพิวเตอร์</span>
                                 </div>
+                                <audio
+                                  controls
+                                  className="w-full h-10"
+                                  src={`${selectedApp.questionAudios[idx]}?v=${Date.now()}`}
+                                />
+                                <span className="text-[9px] text-slate-500 block">
+                                  เสียงบันทึกจากไมโครโฟนเฉพาะข้อนี้
+                                </span>
                               </div>
-
-                              {/* MOCK AUDIO WAVEFORM - ANIMATES IF PLAYING */}
-                              <div className="flex-1 max-w-xs h-6 flex items-center justify-center gap-0.5 px-4 overflow-hidden">
-                                {[...Array(30)].map((_, wIdx) => {
-                                  const randomHeight = Math.floor(Math.sin(wIdx * 0.5) * 8 + 12);
-                                  const height = isThisPlaying 
-                                    ? Math.floor(Math.random() * 16 + 4) 
-                                    : Math.max(3, randomHeight - 6);
-                                  
-                                  const limitPercent = (wIdx / 30) * 100;
-                                  const isPlayed = isThisPlaying && playProgress > limitPercent;
-
-                                  return (
-                                    <span
-                                      key={wIdx}
-                                      className={`w-[2.5px] rounded-full transition-all duration-150 ${
-                                        isPlayed 
-                                          ? 'bg-indigo-500' 
-                                          : isThisPlaying 
-                                          ? 'bg-indigo-700/55 animate-pulse' 
-                                          : 'bg-slate-800'
-                                      }`}
-                                      style={{ height: `${height}px` }}
-                                    ></span>
-                                  );
-                                })}
+                            ) : selectedApp.recordingPath ? (
+                              <div className="bg-slate-900/50 border border-slate-850 p-3 rounded-xl space-y-2">
+                                <div className="flex items-center gap-2.5 mb-1">
+                                  <Volume2 size={14} className="text-indigo-400" />
+                                  <span className="text-[10px] font-bold text-slate-300">
+                                    คลิปวิดีโอการสัมภาษณ์ (ข้อที่ {idx + 1})
+                                  </span>
+                                </div>
+                                <audio
+                                  controls
+                                  className="w-full h-10"
+                                  src={`${selectedApp.recordingPath}?v=${Date.now()}`}
+                                />
+                                <span className="text-[9px] text-slate-500 block">
+                                  ไฟล์คลิปหลัก — เลื่อนไปยังช่วงเวลาที่ต้องการฟัง
+                                </span>
                               </div>
-
-                              <span className="text-[10px] font-mono text-slate-500 hidden sm:inline select-none">
-                                {isThisPlaying ? `0:${Math.floor((playProgress/100)*15).toString().padStart(2, '0')}` : '0:15'}
-                              </span>
-                            </div>
+                            ) : (
+                              <div className="bg-slate-900/50 border border-slate-850 p-3 rounded-xl">
+                                <span className="text-[10px] text-slate-500 italic">
+                                  ไม่มีไฟล์เสียงบันทึกสำหรับคำถามข้อนี้
+                                </span>
+                              </div>
+                            )}
 
                             {/* Transcription text */}
                             <div className="space-y-1.5">
@@ -1136,7 +1207,7 @@ export default function FacultyDashboardPage() {
                     </h4>
                     <span className="text-[10px] text-slate-500">บันทึกจากอุปกรณ์ของผู้สมัคร</span>
                   </div>
-                  <InterviewRecordingPlayer key={selectedApp.recordingId ?? selectedApp.id} recordingId={selectedApp.recordingId} />
+                  <InterviewRecordingPlayer key={selectedApp.recordingPath ?? selectedApp.recordingId ?? selectedApp.id} recordingId={selectedApp.recordingId} recordingPath={selectedApp.recordingPath} />
                 </div>
               )}
 
@@ -1291,6 +1362,37 @@ export default function FacultyDashboardPage() {
         </div>
       )}
 
+      {/* Logout Confirmation Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl space-y-5 animate-fadeIn">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 rounded-2xl bg-red-500/10 text-red-400 flex items-center justify-center mx-auto border border-red-500/20">
+                <LogOut size={28} />
+              </div>
+              <h3 className="text-lg font-bold text-slate-100">ยืนยันการออกจากระบบ</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                คุณกำลังจะออกจากระบบในฐานะอาจารย์ผู้ตรวจ
+                ข้อมูลการประเมินที่ยังไม่ได้บันทึกจะสูญหาย กรุณาตรวจสอบก่อนออก
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold py-3 rounded-2xl text-xs transition"
+              >
+                ยกเลิก
+              </button>
+              <button
+                onClick={handleLogout}
+                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-2xl text-xs transition shadow-lg shadow-red-600/20"
+              >
+                ออกจากระบบ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

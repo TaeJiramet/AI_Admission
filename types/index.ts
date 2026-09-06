@@ -24,10 +24,11 @@ export interface InterviewQA {
 
 export interface ApplicationRecord {
   id: string;
+  studentId?: number;
   applicantName: string;
-  applicantEmail: string; // อีเมลสำหรับติดต่อผู้สมัคร
+  applicantEmail: string;
   schoolName: string;
-  bioNote: string; // ข้อความแนะนำตัว/ฝากประวัติถึงอาจารย์
+  bioNote: string;
   majorId: string;
   majorTitle: string;
   faculty: string;
@@ -38,19 +39,30 @@ export interface ApplicationRecord {
     communication: number;
     problemSolving: number;
   };
-  qaTranscripts: InterviewQA[]; // บันทึกการตอบคำถามของผู้สมัคร
+  qaTranscripts: InterviewQA[];
   aiSummary: string;
   strengths: string[];
   recommendations: string[];
-  teacherNotes?: string; // หมายเหตุเพิ่มเติมจากอาจารย์
+  teacherNotes?: string;
   recordingId?: string;
+  recordingPath?: string;
+  questionAudios?: string[];
   status: 'passed' | 'review' | 'failed';
   timestamp: string;
 }
 
 export interface UserRole {
-  role: 'student' | 'faculty' | 'admin';
+  role: 'student' | 'teacher' | 'admin';
   name: string;
   email?: string;
-  facultyName?: string;
+  schoolName?: string;
+}
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: 'student' | 'teacher' | 'admin';
+  school_name: string | null;
+  title_prefix?: string | null;
 }

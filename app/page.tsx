@@ -16,10 +16,10 @@ import {
   Filter,
   Award,
   Video,
-  UserCheck
+  UserCheck,
+  LogOut
 } from 'lucide-react';
-import { Major } from '@/types';
-import { getMajorsFromStorage } from '@/lib/storage';
+import { Major, User } from '@/types';
 import MajorDetailModal from '@/components/MajorDetailModal';
 
 export default function StudentHomePage() {
@@ -28,9 +28,25 @@ export default function StudentHomePage() {
   const [selectedFaculty, setSelectedFaculty] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeModalMajor, setActiveModalMajor] = useState<Major | null>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/session', { method: 'DELETE' });
+    localStorage.removeItem('tcas_user');
+    setCurrentUser(null);
+    setShowLogoutConfirm(false);
+  };
 
   useEffect(() => {
-    setMajorsList(getMajorsFromStorage());
+    // Check session and load majors from API
+    fetch('/api/auth/session').then(r => r.json()).then(data => {
+      if (data.user) setCurrentUser(data.user);
+    });
+
+    fetch('/api/majors').then(r => r.json()).then(data => {
+      if (data.majors) setMajorsList(data.majors);
+    });
   }, []);
 
   // Extract unique faculties
@@ -78,17 +94,58 @@ export default function StudentHomePage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              ระบบสัมภาษณ์ AI พร้อมใช้งาน (ไม่ต้องเข้าสู่ระบบ)
-            </span>
+            {currentUser ? (
+              <>
+                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  สวัสดี {currentUser.name}
+                </span>
+                {currentUser.role === 'student' && (
+                  <button
+                    onClick={() => router.push('/dashboard')}
+                    className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3.5 py-2 rounded-xl text-xs transition"
+                  >
+                    <UserCheck size={14} /> แดชบอร์ดของฉัน
+                  </button>
+                )}
+                {currentUser.role === 'admin' && (
+                  <button
+                    onClick={() => router.push('/admin')}
+                    className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3.5 py-2 rounded-xl text-xs transition"
+                  >
+                    <UserCheck size={14} /> ไปที่ Dashboard
+                  </button>
+                )}
+                {currentUser.role === 'teacher' && (
+                  <button
+                    onClick={() => router.push('/faculty')}
+                    className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3.5 py-2 rounded-xl text-xs transition"
+                  >
+                    <GraduationCap size={14} /> ไปที่หน้าอาจารย์
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowLogoutConfirm(true)}
+                  className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold px-3.5 py-2 rounded-xl text-xs transition"
+                >
+                  <LogOut size={14} className="text-slate-400" /> ออกจากระบบ
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  ระบบสัมภาษณ์ AI พร้อมใช้งาน
+                </span>
 
-            <button
-              onClick={() => router.push('/auth/login')}
-              className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold px-3.5 py-2 rounded-xl text-xs transition"
-            >
-              <UserCheck size={14} className="text-indigo-400" /> เข้าสู่ระบบอาจารย์ / ผู้ดูแล
-            </button>
+                <button
+                  onClick={() => router.push('/auth/login')}
+                  className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold px-3.5 py-2 rounded-xl text-xs transition"
+                >
+                  <UserCheck size={14} className="text-indigo-400" /> เข้าสู่ระบบ
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -268,10 +325,18 @@ export default function StudentHomePage() {
                   </button>
 
                   <button
-                    onClick={() => router.push(`/interview?majorId=${m.id}`)}
+                    onClick={() => {
+                      if (!currentUser) {
+                        // Not logged in → redirect to login
+                        router.push(`/auth/login?redirect=/interview?majorId=${m.id}`);
+                      } else {
+                        // Logged in → go to interview
+                        router.push(`/interview?majorId=${m.id}`);
+                      }
+                    }}
                     className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/20 group-hover:bg-indigo-500"
                   >
-                    <Video size={14} /> เข้าสู่ห้องสัมภาษณ์ AI <ArrowRight size={14} />
+                    <Video size={14} /> {currentUser ? 'เข้าสู่ห้องสัมภาษณ์ AI' : 'ล็อกอินเพื่อสัมภาษณ์'} <ArrowRight size={14} />
                   </button>
                 </div>
               </div>
@@ -344,6 +409,38 @@ export default function StudentHomePage() {
         major={activeModalMajor}
         onClose={() => setActiveModalMajor(null)}
       />
+
+      {/* Logout Confirmation Modal */}
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl space-y-5 animate-fadeIn">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 rounded-2xl bg-red-500/10 text-red-400 flex items-center justify-center mx-auto border border-red-500/20">
+                <LogOut size={28} />
+              </div>
+              <h3 className="text-lg font-bold text-slate-100">ยืนยันการออกจากระบบ</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                หากคุณออกจากระบบตอนนี้ ข้อมูลการสัมภาษณ์ที่ยังไม่ได้บันทึกอาจสูญหาย
+                กรุณาตรวจสอบว่าได้บันทึกผลการสัมภาษณ์ก่อนออก
+              </p>
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold py-3 rounded-2xl text-xs transition"
+              >
+                ยกเลิก
+              </button>
+              <button
+                onClick={handleLogout}
+                className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-2xl text-xs transition shadow-lg shadow-red-600/20"
+              >
+                ออกจากระบบ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

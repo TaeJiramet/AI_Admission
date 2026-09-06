@@ -1,0 +1,24 @@
+version: '3.8'
+
+services:
+  tcas-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      network: host
+    container_name: tcas-ai-admission
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - SQLITE_DB_PATH=/app/data/tcas.db
+    volumes:
+      # Bind mount: โฟลเดอร์ data/ บน Host Machine → /app/data ใน Container
+      # ข้อมูล tcas.db จะถูกเก็บไว้บน Host ไม่หายแม้ Container ถูกลบ
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--spider", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

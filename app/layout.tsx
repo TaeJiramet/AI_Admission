@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Prompt } from "next/font/google";
+import Script from "next/script";
 import ThemeToggle from "@/components/ThemeToggle";
 import "./globals.css";
 
@@ -28,6 +29,10 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-slate-950 text-slate-100">
         {children}
         <ThemeToggle />
+        <Script
+          src="https://code.responsivevoice.org/responsivevoice.js?key=FREE_KEY"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );

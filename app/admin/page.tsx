@@ -10,35 +10,25 @@ import {
   GraduationCap, 
   LogOut, 
   Sparkles, 
-  BookOpen, 
-  BarChart3,
   ArrowRight,
-  Plus,
-  Pencil,
   Trash2,
   X,
   PlusCircle,
   Search,
-  HelpCircle,
-  Save,
-  Calendar,
-  AlertTriangle,
-  BadgeAlert,
   Sliders,
-  DollarSign,
-  Video
+  Video,
+  Pencil,
+  AlertTriangle,
+  UserCircle,
 } from 'lucide-react';
 import { Major, ApplicationRecord } from '@/types';
-import { 
-  getMajorsFromStorage, 
-  saveMajorsToStorage, 
-  getApplicationsFromStorage 
-} from '@/lib/storage';
 
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [majors, setMajors] = useState<Major[]>([]);
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState<{role: string} | null>(null);
   
   // Search and filter state for majors list
   const [majorSearch, setMajorSearch] = useState('');
@@ -82,11 +72,61 @@ export default function AdminDashboardPage() {
   const [newTag, setNewTag] = useState('');
   const [newQuestion, setNewQuestion] = useState('');
 
-  // Load state on mount
+  // Check role on mount — only admin allowed
   useEffect(() => {
-    setMajors(getMajorsFromStorage());
-    setApplications(getApplicationsFromStorage());
-  }, []);
+    fetch('/api/auth/session').then(r => r.json()).then(data => {
+      if (!data.user || data.user.role !== 'admin') {
+        router.push('/faculty');
+        return;
+      }
+      setCurrentUser(data.user);
+      setAuthLoading(false);
+    }).catch(() => {
+      router.push('/faculty');
+    });
+  }, [router]);
+
+  // Load state on mount from SQLite API
+  useEffect(() => {
+    if (authLoading || !currentUser) return;
+
+    // Load majors from SQLite
+    fetch('/api/majors').then(r => r.json()).then(data => {
+      if (data.majors) setMajors(data.majors);
+    }).catch(console.error);
+
+    // Load applications from SQLite
+    fetch('/api/interview/results').then(r => r.json()).then(data => {
+      if (data.results) {
+        const mapped: ApplicationRecord[] = data.results.map((r: Record<string, unknown>) => ({
+          id: `TCAS-AI-${String(r.id).padStart(6, '0')}`,
+          studentId: r.student_id,
+          applicantName: r.student_name,
+          applicantEmail: r.student_email,
+          schoolName: r.student_school || '',
+          bioNote: r.bio_note || '',
+          majorId: r.major_id,
+          majorTitle: r.major_title,
+          faculty: r.major_faculty,
+          overallScore: r.overall_score,
+          scores: {
+            motivation: r.motivation_score,
+            knowledge: r.knowledge_score,
+            communication: r.communication_score,
+            problemSolving: r.problem_solving_score,
+          },
+          qaTranscripts: JSON.parse(r.qa_transcripts as string || '[]'),
+          aiSummary: r.ai_summary || '',
+          strengths: r.strengths ? JSON.parse(r.strengths as string) : [],
+          recommendations: r.recommendations ? JSON.parse(r.recommendations as string) : [],
+          teacherNotes: r.teacher_notes || undefined,
+          status: r.status as 'passed' | 'review' | 'failed',
+          timestamp: r.created_at || '',
+        }));
+        setApplications(mapped);
+      }
+    }).catch(console.error);
+  }, [authLoading, currentUser]);
 
   const showNotification = (msg: string) => {
     setToastMessage(msg);
@@ -183,8 +223,8 @@ export default function AdminDashboardPage() {
     setIsModalOpen(true);
   };
 
-  // Save changes
-  const handleSaveMajor = () => {
+  // Save changes via API
+  const handleSaveMajor = async () => {
     if (!formTitle.trim()) {
       showNotification("กรุณากรอกชื่อสาขาวิชา");
       return;
@@ -195,7 +235,7 @@ export default function AdminDashboardPage() {
     }
 
     const targetId = editingMajor ? editingMajor.id : `major-${Date.now()}`;
-    const newMajorData: Major = {
+    const payload = {
       id: targetId,
       title: formTitle.trim(),
       faculty: formFaculty.trim(),
@@ -214,17 +254,29 @@ export default function AdminDashboardPage() {
       status: formStatus
     };
 
-    let updatedList: Major[];
-    if (editingMajor) {
-      updatedList = majors.map((m) => m.id === editingMajor.id ? newMajorData : m);
-      showNotification(`ปรับปรุงประกาศรับสมัคร "${formTitle}" สำเร็จ!`);
-    } else {
-      updatedList = [...majors, newMajorData];
-      showNotification(`เพิ่มสาขาวิชา "${formTitle}" สู่ระบบรับสมัครเรียบร้อย!`);
-    }
+    try {
+      const method = editingMajor ? 'PUT' : 'POST';
+      const res = await fetch('/api/majors', {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-    saveMajorsToStorage(updatedList);
-    setMajors(updatedList);
+      if (res.ok) {
+        // Reload majors from API
+        const data = await fetch('/api/majors').then(r => r.json());
+        if (data.majors) setMajors(data.majors);
+        showNotification(editingMajor 
+          ? `ปรับปรุงประกาศรับสมัคร "${formTitle}" สำเร็จ!`
+          : `เพิ่มสาขาวิชา "${formTitle}" สู่ระบบรับสมัครเรียบร้อย!`
+        );
+      } else {
+        const err = await res.json();
+        showNotification(err.error || 'เกิดข้อผิดพลาด');
+      }
+    } catch {
+      showNotification('เกิดข้อผิดพลาดในการเชื่อมต่อ');
+    }
     setIsModalOpen(false);
   };
 
@@ -233,15 +285,26 @@ export default function AdminDashboardPage() {
     setDeleteModal({ show: true, id, title });
   };
 
-  // Execute actual deletion
-  const handleExecuteDelete = () => {
+  // Execute actual deletion via API
+  const handleExecuteDelete = async () => {
     if (!deleteModal) return;
     const { id, title } = deleteModal;
-    const updated = majors.filter((m) => m.id !== id);
-    saveMajorsToStorage(updated);
-    setMajors(updated);
+    try {
+      const res = await fetch('/api/majors', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (res.ok) {
+        // Reload majors from API
+        const data = await fetch('/api/majors').then(r => r.json());
+        if (data.majors) setMajors(data.majors);
+        showNotification(`ลบสาขาวิชา "${title}" ออกจากระบบรับสมัครแล้ว`);
+      }
+    } catch {
+      showNotification('เกิดข้อผิดพลาดในการลบ');
+    }
     setDeleteModal(null);
-    showNotification(`ลบสาขาวิชา "${title}" ออกจากระบบรับสมัครแล้ว`);
   };
 
   // Form array helpers: Highlights
@@ -295,6 +358,14 @@ export default function AdminDashboardPage() {
     setFormInterviewQuestions(formInterviewQuestions.filter((_, i) => i !== idx));
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
+        <div className="text-sm text-slate-400">กำลังตรวจสอบสิทธิ์...</div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans flex flex-col selection:bg-indigo-500 selection:text-white">
       
@@ -320,7 +391,7 @@ export default function AdminDashboardPage() {
                 <h1 className="text-sm font-extrabold text-slate-100 tracking-tight leading-tight">ระบบผู้ดูแลระบบ (Admin Portal)</h1>
                 <span className="bg-purple-500/10 text-purple-400 border border-purple-500/20 text-[10px] px-2 py-0.5 rounded-full font-bold">Admission Controller</span>
               </div>
-              <span className="text-[10px] text-slate-400 font-medium">เพิ่ม ลบ แก้ไข โพสประกาศสาขาวิชา และติดตามสถิติจำลองการสอบ</span>
+              <span className="text-[10px] text-slate-400 font-medium">เพิ่ม ลบ แก้ไข โพสประกาศสาขาวิชา และจัดการสมาชิกในระบบ</span>
             </div>
           </div>
 
@@ -389,6 +460,45 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
+        {/* Quick Actions Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <button
+            onClick={() => router.push('/admin/users')}
+            className="bg-slate-900 border border-slate-800 hover:border-indigo-500/40 rounded-2xl p-5 text-left transition group hover:shadow-lg hover:shadow-indigo-500/5"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 group-hover:bg-indigo-500/20 transition">
+                  <UserCircle size={20} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-100 group-hover:text-indigo-400 transition">จัดการผู้ใช้งาน</h3>
+                  <p className="text-[10px] text-slate-400 font-medium">ดูรายชื่อ ค้นหา และลบสมาชิก</p>
+                </div>
+              </div>
+              <ArrowRight size={16} className="text-slate-600 group-hover:text-indigo-400 group-hover:translate-x-1 transition" />
+            </div>
+          </button>
+
+          <button
+            onClick={handleOpenAddModal}
+            className="bg-slate-900 border border-slate-800 hover:border-purple-500/40 rounded-2xl p-5 text-left transition group hover:shadow-lg hover:shadow-purple-500/5"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:bg-purple-500/20 transition">
+                  <PlusCircle size={20} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-100 group-hover:text-purple-400 transition">เพิ่มสาขาใหม่</h3>
+                  <p className="text-[10px] text-slate-400 font-medium">สร้างโพสต์สาขาวิชาเปิดรับสมัคร</p>
+                </div>
+              </div>
+              <ArrowRight size={16} className="text-slate-600 group-hover:text-purple-400 group-hover:translate-x-1 transition" />
+            </div>
+          </button>
+        </div>
+
         {/* Major Controller Section (CRUD) */}
         <div className="bg-slate-900 border border-slate-900 rounded-3xl p-6 space-y-6 shadow-2xl">
           
@@ -400,13 +510,6 @@ export default function AdminDashboardPage() {
               </h2>
               <p className="text-xs text-slate-400 font-medium">เพิ่ม ลบ หรือแก้ไขรายชื่อคณะ แผนการเรียน คุณสมบัติ และรายละเอียดโพสต์</p>
             </div>
-
-            <button
-              onClick={handleOpenAddModal}
-              className="bg-purple-600 hover:bg-purple-500 text-white font-extrabold px-4.5 py-3 rounded-xl text-xs transition shadow-lg shadow-purple-600/15 flex items-center gap-1.5 hover:-translate-y-0.5 duration-200"
-            >
-              <PlusCircle size={15} /> เพิ่มโพสสาขาเปิดใหม่
-            </button>
           </div>
 
           {/* Search and Filters inside table dashboard */}
@@ -582,9 +685,9 @@ export default function AdminDashboardPage() {
                     onChange={(e) => setFormStatus(e.target.value as any)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-purple-500 cursor-pointer font-bold"
                   >
-                    <option value="open">🟢 เปิดรับสมัครปกติ (Open)</option>
-                    <option value="closing_soon">🟡 ใกล้ปิดระบบรับ (Closing Soon)</option>
-                    <option value="quota_full">🔴 ที่นั่งโควตาเต็มแล้ว (Quota Full)</option>
+                    <option value="open">เปิดรับสมัครปกติ (Open)</option>
+                    <option value="closing_soon">ใกล้ปิดระบบรับ (Closing Soon)</option>
+                    <option value="quota_full">ที่นั่งโควตาเต็มแล้ว (Quota Full)</option>
                   </select>
                 </div>
               </div>
@@ -678,13 +781,13 @@ export default function AdminDashboardPage() {
                 
                 {/* Highlights list editor */}
                 <div className="bg-slate-950 p-4.5 rounded-xl border border-slate-850 space-y-3">
-                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">🌟 จุดเด่นและสิ่งอำนวยความสะดวกสาขา ({formHighlights.length})</label>
+                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">จุดเด่นและสิ่งอำนวยความสะดวกสาขา ({formHighlights.length})</label>
                   
                   {/* Active List */}
                   <div className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1">
                     {formHighlights.map((hl, idx) => (
                       <div key={idx} className="flex justify-between items-center bg-slate-900 border border-slate-800/80 p-2 rounded-lg text-xs font-medium">
-                        <span className="truncate flex-1 pr-2">• {hl}</span>
+                        <span className="truncate flex-1 pr-2">- {hl}</span>
                         <button onClick={() => removeHighlight(idx)} className="text-red-400 hover:text-red-300 font-bold p-1">
                           <X size={12} />
                         </button>
@@ -709,12 +812,12 @@ export default function AdminDashboardPage() {
 
                 {/* Qualifications list editor */}
                 <div className="bg-slate-950 p-4.5 rounded-xl border border-slate-850 space-y-3">
-                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">🎓 คุณสมบัติผู้สิทธิ์สมัครเรียน ({formQualifications.length})</label>
+                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">คุณสมบัติผู้สิทธิ์สมัครเรียน ({formQualifications.length})</label>
                   
                   <div className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1">
                     {formQualifications.map((ql, idx) => (
                       <div key={idx} className="flex justify-between items-center bg-slate-900 border border-slate-800/80 p-2 rounded-lg text-xs font-medium">
-                        <span className="truncate flex-1 pr-2">• {ql}</span>
+                        <span className="truncate flex-1 pr-2">- {ql}</span>
                         <button onClick={() => removeQualification(idx)} className="text-red-400 hover:text-red-300 font-bold p-1">
                           <X size={12} />
                         </button>
@@ -738,12 +841,12 @@ export default function AdminDashboardPage() {
 
                 {/* Career Paths list editor */}
                 <div className="bg-slate-950 p-4.5 rounded-xl border border-slate-850 space-y-3">
-                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">💼 แนวทางประกอบสัมมาชีพเมื่อจบการศึกษา ({formCareerPaths.length})</label>
+                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">แนวทางประกอบสัมมาชีพเมื่อจบการศึกษา ({formCareerPaths.length})</label>
                   
                   <div className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1">
                     {formCareerPaths.map((cp, idx) => (
                       <div key={idx} className="flex justify-between items-center bg-slate-900 border border-slate-800/80 p-2 rounded-lg text-xs font-medium">
-                        <span className="truncate flex-1 pr-2">• {cp}</span>
+                        <span className="truncate flex-1 pr-2">- {cp}</span>
                         <button onClick={() => removeCareerPath(idx)} className="text-red-400 hover:text-red-300 font-bold p-1">
                           <X size={12} />
                         </button>
@@ -767,7 +870,7 @@ export default function AdminDashboardPage() {
 
                 {/* Tags editor */}
                 <div className="bg-slate-950 p-4.5 rounded-xl border border-slate-850 space-y-3">
-                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">🏷️ ป้ายสติ๊กเกอร์แท็กช่วยนำสายตา ({formTags.length})</label>
+                  <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">ป้ายสติ๊กเกอร์แท็กช่วยนำสายตา ({formTags.length})</label>
                   
                   <div className="flex flex-wrap gap-1.5 max-h-[85px] overflow-y-auto p-1 border border-slate-900 bg-slate-900/40 rounded-lg min-h-[36px]">
                     {formTags.map((t, idx) => (
@@ -795,55 +898,44 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Interview Questions list builder */}
-              <div className="bg-slate-950 p-5 rounded-xl border border-slate-850 space-y-3.5">
-                <label className="text-xs font-bold text-slate-200 block flex items-center gap-1">
-                  🎙️ รายการคำถามจำลองที่ AI ใช้สัมภาษณ์เสียงของผู้เข้าสอบสัมภาษณ์ ({formInterviewQuestions.length} คำถามหลัก)
-                </label>
-
-                <div className="space-y-2 max-h-[160px] overflow-y-auto pr-1">
+              {/* Interview Questions Editor */}
+              <div className="bg-slate-950 p-4.5 rounded-xl border border-slate-850 space-y-3 pt-2 border-t border-slate-850/60">
+                <label className="text-xs font-bold text-slate-200 block">คำถามสัมภาษณ์ AI สำหรับสาขานี้ ({formInterviewQuestions.length} ข้อ)</label>
+                
+                <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-1">
                   {formInterviewQuestions.map((q, idx) => (
-                    <div key={idx} className="flex justify-between items-start bg-slate-900 border border-slate-800/80 p-3 rounded-xl text-xs font-medium gap-3">
-                      <span className="flex-1 leading-relaxed text-slate-200"><strong className="text-purple-400 font-bold mr-1">{idx + 1}.</strong> {q}</span>
-                      <button onClick={() => removeQuestion(idx)} className="text-red-400 hover:text-red-300 font-bold p-1 mt-0.5 flex-shrink-0">
-                        <X size={13} />
+                    <div key={idx} className="flex justify-between items-start bg-slate-900 border border-slate-800/80 p-2.5 rounded-lg text-xs font-medium gap-2">
+                      <span className="text-slate-300 flex-1 leading-relaxed"><span className="text-indigo-400 font-black mr-1.5">Q{idx + 1}.</span>{q}</span>
+                      <button onClick={() => removeQuestion(idx)} className="text-red-400 hover:text-red-300 font-bold p-1 flex-shrink-0 mt-0.5">
+                        <X size={12} />
                       </button>
                     </div>
                   ))}
-                  {formInterviewQuestions.length === 0 && <span className="text-[11px] text-slate-600 block italic">*จำเป็นต้องกำหนดคำถามอย่างน้อย 1 คำถามสำหรับให้บอท AI รันโปรแกรมเสียงพูด</span>}
+                  {formInterviewQuestions.length === 0 && <span className="text-[10px] text-slate-600 block">ยังไม่ได้กำหนดคำถามสัมภาษณ์</span>}
                 </div>
 
-                <div className="flex gap-2 pt-1">
+                <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="ป้อนตัวอย่างคำถามเพื่อจำลอง เช่น ทำไมท่านคิดว่าท่านมีความพร้อมมากกว่าผู้สมัครรายอื่นในสาขานี้?..."
+                    placeholder="พิมพ์คำถามสัมภาษณ์ใหม่..."
                     value={newQuestion}
                     onChange={(e) => setNewQuestion(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addQuestion(); }}}
-                    className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:border-purple-500"
+                    className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-purple-500"
                   />
-                  <button onClick={addQuestion} className="bg-purple-600 hover:bg-purple-500 text-white px-4 rounded-xl text-xs font-bold transition flex items-center gap-1 flex-shrink-0">
-                    <Plus size={14} /> เพิ่มคำถามหลัก
-                  </button>
+                  <button onClick={addQuestion} className="bg-purple-600/20 text-purple-400 border border-purple-500/10 px-3 rounded-lg text-xs font-bold hover:bg-purple-600 hover:text-white transition">เพิ่ม</button>
                 </div>
               </div>
 
             </div>
 
-            {/* Modal Actions Footer */}
-            <div className="p-5 border-t border-slate-850 bg-slate-950/80 backdrop-blur-md flex items-center justify-end gap-3 flex-shrink-0">
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="bg-slate-900 hover:bg-slate-850 text-slate-300 font-bold px-4.5 py-2.5 rounded-xl text-xs transition border border-slate-850 hover:border-slate-700"
-              >
-                ยกเลิกและปิดหน้านี้
-              </button>
-
+            {/* Modal Footer Save Button */}
+            <div className="p-5 border-t border-slate-850 bg-slate-900 flex-shrink-0">
               <button
                 onClick={handleSaveMajor}
-                className="bg-purple-600 hover:bg-purple-500 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs transition shadow-lg shadow-purple-600/20 flex items-center gap-1.5"
+                className="w-full bg-purple-600 hover:bg-purple-500 text-white font-black py-3 rounded-xl text-xs transition shadow-lg shadow-purple-600/20 flex items-center justify-center gap-2"
               >
-                <Save size={14} /> บันทึกและเผยแพร่ประกาศ
+                <Sliders size={14} /> บันทึกและเผยแพร่ประกาศ
               </button>
             </div>
 
@@ -869,8 +961,8 @@ export default function AdminDashboardPage() {
 
             <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 text-xs text-slate-400 text-left space-y-1.5">
               <span className="font-bold block text-red-400 text-[10px] uppercase tracking-wider">คำเตือนความเสี่ยงสำคัญ:</span>
-              <p>• ผู้สมัครจะไม่สามารถมองเห็นและสมัครเข้าศึกษาในสาขาวิชานี้ได้อีก</p>
-              <p>• รายการคำถามประเมินเสียงของ AI จะถูกลบออกไปทั้งหมด</p>
+              <p>- ผู้สมัครจะไม่สามารถมองเห็นและสมัครเข้าศึกษาในสาขาวิชานี้ได้อีก</p>
+              <p>- รายการคำถามประเมินเสียงของ AI จะถูกลบออกไปทั้งหมด</p>
               <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-850 italic">*ข้อมูลจะไม่สามารถเรียกคืนได้ ยกเว้นแต่คุณจะรีเซ็ตค่าเริ่มต้นข้อมูลใหม่</p>
             </div>
 

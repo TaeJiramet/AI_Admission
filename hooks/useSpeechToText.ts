@@ -105,5 +105,5 @@ export const useSpeechToText = () => {
     accumulatedTextRef.current = '';
   }, []);
 
-  return { liveSpeechText, isMicOn, isSupported, speechError, toggleMic, resetSpeech };
+  return { liveSpeechText, setLiveSpeechText, isMicOn, isSupported, speechError, toggleMic, resetSpeech };
 };
