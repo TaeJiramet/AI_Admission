@@ -8,10 +8,10 @@ import {
   Filter, 
   Award, 
   FileText, 
-  MessageSquare, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
+  MessageSquare,  CheckCircle2,
+  XCircle,
+  Clock,
+  AlertTriangle,
   Plus, 
   Trash2, 
   Save, 
@@ -22,7 +22,6 @@ import {
   LogOut, 
   BookOpen,
   X,
-  AlertTriangle,
   ChevronRight,
   TrendingUp,
   Brain,
@@ -40,13 +39,13 @@ import { Major, ApplicationRecord } from '@/types';
 import InterviewRecordingPlayer from '@/components/InterviewRecordingPlayer';
 
 const QUICK_FEEDBACK_TAGS = [
-  "⭐ แนะนำให้ทุนการศึกษาเรียนดี",
-  "💻 ทักษะทางเทคนิคและการโค้ดดีมาก",
-  "🗣️ การสื่อสารคล่องแคล่วและมั่นใจ",
-  "📂 แฟ้มสะสมผลงาน (Portfolio) โดดเด่น",
-  "💡 มีความเข้าใจหลักการพื้นฐานดีเลิศ",
-  "🤝 ทัศนคติเชิงบวก มุ่งมั่นเพื่อสังคม",
-  "⚠️ ความรู้พื้นฐานยังต้องได้รับการพัฒนาเพิ่ม"
+  '⭐ แนะนำให้ทุนการศึกษาเรียนดี',
+  '💻 ทักษะทางเทคนิคและการโค้ดดีมาก',
+  '🗣️ การสื่อสารคล่องแคล่วและมั่นใจ',
+  '📂 แฟ้มสะสมผลงาน (Portfolio) โดดเด่น',
+  '💡 มีความเข้าใจหลักการพื้นฐานดีเลิศ',
+  '🤝 ทัศนคติเชิงบวก มุ่งมั่นเพื่อสังคม',
+  '⚠️ ความรู้พื้นฐานยังต้องได้รับการพัฒนาเพิ่ม',
 ];
 
 const AI_SUGGESTED_QUESTIONS: Record<string, string[]> = {
@@ -94,7 +93,12 @@ export default function FacultyDashboardPage() {
   // Applications Data State
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
   const [selectedApp, setSelectedApp] = useState<ApplicationRecord | null>(null);
-  const [modalSubTab, setModalSubTab] = useState<'scores' | 'transcript' | 'recording' | 'bio'>('scores');
+  const [modalSubTab, setModalSubTab] = useState<'scores' | 'transcript' | 'recording' | 'bio' | 'evaluate'>('scores');
+
+  // Teacher assessment (pass / consider / fail) — lives inside the same modal, no extra page
+  const [noteInput, setNoteInput] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [confirmStatus, setConfirmStatus] = useState<ApplicationRecord['status'] | null>(null);
 
   const [candidateSearch, setCandidateSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -103,16 +107,6 @@ export default function FacultyDashboardPage() {
   // Copy email state
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-
-  // Teacher note form inside modal
-  const [teacherNoteInput, setTeacherNoteInput] = useState('');
-
-  // Confirmation Modal State for status decision
-  const [confirmModal, setConfirmModal] = useState<{
-    show: boolean;
-    status: 'passed' | 'review' | 'failed';
-    title: string;
-  } | null>(null);
 
   // Success Toast state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -193,12 +187,45 @@ export default function FacultyDashboardPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  // Helper to add quick tag to teacher notes
+  // Helper to add quick tag to the assessment note
   const handleAddQuickTag = (tag: string) => {
-    if (teacherNoteInput.includes(tag)) return;
-    const separator = teacherNoteInput.trim() === '' ? '' : '\n';
-    setTeacherNoteInput(prev => `${prev}${separator}${tag}`);
-    showNotification(`เพิ่มบันทึกด่วน: "${tag}"`);
+    if (noteInput.includes(tag)) return;
+    const separator = noteInput.trim() === '' ? '' : '\n';
+    setNoteInput(prev => `${prev}${separator}${tag}`);
+  };
+
+  // Save the teacher decision (and note) then sync local state — no page change needed.
+  // `closeAfter` closes the candidate modal once a decision is confirmed.
+  const saveDecision = async (status: ApplicationRecord['status'], notes: string, successMsg: string, closeAfter = false) => {
+    if (!selectedApp) return;
+    setIsSaving(true);
+    try {
+      const numericId = parseInt(selectedApp.id.replace('TCAS-AI-', ''), 10);
+      const res = await fetch(`/api/interview/results/${numericId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, teacherNotes: notes }),
+      });
+
+      if (res.ok) {
+        setApplications(prev => prev.map(a => (a.id === selectedApp.id ? { ...a, status, teacherNotes: notes } : a)));
+        setNoteInput(notes);
+        showNotification(successMsg);
+        if (closeAfter) {
+          // Decision confirmed → close the candidate modal and go back to the list
+          setSelectedApp(null);
+        } else {
+          setSelectedApp(prev => (prev ? { ...prev, status, teacherNotes: notes } : prev));
+        }
+      } else {
+        showNotification('เกิดข้อผิดพลาดในการบันทึก กรุณาลองใหม่อีกครั้ง');
+      }
+    } catch {
+      showNotification('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์');
+    } finally {
+      setIsSaving(false);
+      setConfirmStatus(null);
+    }
   };
 
   // Logout handler
@@ -298,69 +325,6 @@ export default function FacultyDashboardPage() {
     } catch {
       showNotification('เกิดข้อผิดพลาดในการบันทึก');
     }
-  };
-
-  // Prompt Confirmation Before Status Change
-  const requestStatusChange = (status: 'passed' | 'review' | 'failed') => {
-    let title = '';
-    if (status === 'passed') title = 'ยืนยันอนุมัติให้ "ผ่านการสัมภาษณ์"';
-    else if (status === 'review') title = 'ยืนยันการตั้งค่าเป็น "รอการพิจารณา"';
-    else title = 'ยืนยันการประเมินให้ "ไม่ผ่านการสัมภาษณ์"';
-
-    setConfirmModal({ show: true, status, title });
-  };
-
-  // Execute Confirmed Decision via API
-  const executeStatusChange = async () => {
-    if (!selectedApp || !confirmModal) return;
-    const { status } = confirmModal;
-    const targetCandidateName = selectedApp.applicantName;
-
-    try {
-      // Extract numeric ID from TCAS-AI-XXXXXX format
-      const numericId = parseInt(selectedApp.id.replace('TCAS-AI-', ''), 10);
-      const res = await fetch(`/api/interview/results/${numericId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, teacherNotes: teacherNoteInput }),
-      });
-
-      if (res.ok) {
-        // Refresh state from API
-        const data = await fetch('/api/interview/results').then(r => r.json());
-        if (data.results) {
-          const mapped = data.results.map((r: Record<string, unknown>) => ({
-            id: `TCAS-AI-${String(r.id).padStart(6, '0')}`,
-            studentId: r.student_id,
-            applicantName: r.student_name,
-            applicantEmail: r.student_email,
-            schoolName: r.student_school || '',
-            bioNote: r.bio_note || '',
-            majorId: r.major_id,
-            majorTitle: r.major_title,
-            faculty: r.major_faculty,
-            overallScore: r.overall_score,
-            scores: { motivation: r.motivation_score, knowledge: r.knowledge_score, communication: r.communication_score, problemSolving: r.problem_solving_score },
-            qaTranscripts: JSON.parse(r.qa_transcripts as string || '[]'),
-            aiSummary: r.ai_summary || '',
-            strengths: r.strengths ? JSON.parse(r.strengths as string) : [],
-            recommendations: r.recommendations ? JSON.parse(r.recommendations as string) : [],
-            teacherNotes: r.teacher_notes || undefined,
-            status: r.status as 'passed' | 'review' | 'failed',
-            timestamp: r.created_at || '',
-          }));
-          setApplications(mapped);
-        }
-      }
-    } catch {
-      showNotification('เกิดข้อผิดพลาดในการอัปเดต');
-    }
-
-    setSelectedApp(null);
-    setConfirmModal(null);
-
-    const label = status === 'passed' ? 'ผ่านการสัมภาษณ์' : status === 'review' ? 'รอการพิจารณา' : 'ไม่ผ่านการสัมภาษณ์';
-    showNotification(`บันทึกการประเมินของ "${targetCandidateName}" เป็น "${label}" เรียบร้อยแล้ว`);
   };
 
   // Generate beautiful background avatar gradients
@@ -729,7 +693,8 @@ export default function FacultyDashboardPage() {
                             <button
                               onClick={() => {
                                 setSelectedApp(app);
-                                setTeacherNoteInput(app.teacherNotes || '');
+                                setNoteInput(app.teacherNotes || '');
+                                setConfirmStatus(null);
                                 setModalSubTab('scores');
                               }}
                               className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3 py-1.5 rounded-xl text-xs transition shadow-md shadow-indigo-600/20 flex items-center gap-1 ml-auto hover:translate-x-0.5 duration-200"
@@ -982,6 +947,18 @@ export default function FacultyDashboardPage() {
                 <FileText size={15} className={modalSubTab === 'bio' ? 'text-indigo-400' : 'text-slate-500'} /> 
                 ประวัติ & ผลงานฝากถึงอาจารย์
               </button>
+
+              <button
+                onClick={() => setModalSubTab('evaluate')}
+                className={`py-3.5 px-2.5 flex items-center gap-2 border-b-2 transition whitespace-nowrap ${
+                  modalSubTab === 'evaluate'
+                    ? 'border-indigo-500 text-indigo-400'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Award size={15} className={modalSubTab === 'evaluate' ? 'text-indigo-400' : 'text-slate-500'} />
+                ลงมติประเมินผล
+              </button>
             </div>
 
             {/* Modal Body Content (Scrollable) */}
@@ -1225,139 +1202,161 @@ export default function FacultyDashboardPage() {
                 </div>
               )}
 
-            </div>
+              {/* SUB TAB 5: TEACHER ASSESSMENT — ผ่าน / พิจารณา / ไม่ผ่าน (อยู่ในโมดัลเดียวกัน ไม่ต้องเปิดหน้าใหม่) */}
+              {modalSubTab === 'evaluate' && (
+                <div className="space-y-5 animate-fadeIn max-w-2xl mx-auto">
+                  {/* สถานะปัจจุบัน */}
+                  <div className="bg-slate-950 border border-indigo-500/20 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Award size={18} className="text-indigo-400" />
+                      <div>
+                        <h4 className="font-extrabold text-slate-100 text-sm">ลงมติประเมินผลโดยอาจารย์ผู้ประเมิน</h4>
+                        <span className="text-[10px] text-slate-500">กรอกหมายเหตุ แล้วเลือกผลการตัดสินด้านล่าง</span>
+                      </div>
+                    </div>
+                    <span className={`text-[11px] font-black px-3 py-1.5 rounded-full border whitespace-nowrap self-start sm:self-auto ${
+                      selectedApp.status === 'passed' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                        : selectedApp.status === 'review' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                          : 'bg-red-500/10 text-red-400 border-red-500/20'
+                    }`}>
+                      {selectedApp.status === 'passed' ? 'ผ่านการประเมิน' : selectedApp.status === 'review' ? 'รอพิจารณา' : 'ไม่ผ่านการประเมิน'}
+                    </span>
+                  </div>
 
-            {/* TEACHER ASSESSMENT PANEL (Anchored at the bottom of the modal) */}
-            <div className="p-5 md:p-6 bg-slate-950/95 border-t border-slate-850 space-y-4 flex-shrink-0 z-10">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                <h4 className="font-extrabold text-slate-100 text-xs flex items-center gap-2">
-                  <Award size={15} className="text-indigo-400" /> ลงมติประเมินผลโดยอาจารย์ผู้ประเมิน
-                </h4>
-                
-                <div className="text-[10px] font-bold text-slate-400">
-                  สถานะปัจจุบัน: 
-                  <span className="ml-1.5 font-extrabold text-indigo-400 uppercase">
-                    {selectedApp.status === 'passed' ? 'ผ่านการประเมิน' : selectedApp.status === 'review' ? 'รอพิจารณา' : 'ไม่ผ่านการประเมิน'}
-                  </span>
-                </div>
-              </div>
+                  {/* Quick tags */}
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold text-slate-400 block">💡 เครื่องมือช่วยกรอก: คลิกเพื่อเพิ่มลงในหมายเหตุ</span>
+                    <div className="flex flex-wrap gap-2">
+                      {QUICK_FEEDBACK_TAGS.map((tag) => (
+                        <button
+                          key={tag}
+                          onClick={() => handleAddQuickTag(tag)}
+                          className="text-[11px] bg-slate-950 hover:bg-slate-800 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-800 hover:border-indigo-500/50 transition font-medium"
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              {/* Quick tags */}
-              <div className="space-y-1.5">
-                <span className="text-[10px] font-bold text-slate-500 block">💡 เครื่องมือช่วยกรอก: คลิกบันทึกด่วนเพื่อกรอกลงหมายเหตุ</span>
-                <div className="flex flex-wrap gap-1.5 max-h-[36px] overflow-y-auto">
-                  {QUICK_FEEDBACK_TAGS.map((tag, tIdx) => (
+                  {/* ช่องหมายเหตุ */}
+                  <div className="space-y-2">
+                    <label className="text-[11px] font-bold text-slate-400 block">บันทึกความเห็นของคณะกรรมการ</label>
+                    <textarea
+                      rows={8}
+                      placeholder="ป้อนรายละเอียดความเห็นของคณะกรรมการ เช่น แฟ้มผลงานโดดเด่นมาก มีประวัติแข่งขันยอดเยี่ยม ควรรับเข้าศึกษาต่อ..."
+                      value={noteInput}
+                      onChange={(e) => setNoteInput(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-4 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 transition font-medium leading-relaxed resize-y min-h-[180px]"
+                    />
+                  </div>
+
+                  <button
+                    onClick={() => void saveDecision(selectedApp.status, noteInput, `บันทึกหมายเหตุของ "${selectedApp.applicantName}" เรียบร้อยแล้ว`)}
+                    disabled={isSaving}
+                    className="w-full bg-slate-800 hover:bg-slate-750 disabled:opacity-60 text-slate-200 font-bold py-3 rounded-2xl text-xs transition flex items-center justify-center gap-2 border border-slate-700"
+                  >
+                    <Save size={15} /> บันทึกหมายเหตุอย่างเดียว
+                  </button>
+
+                  {/* ปุ่มตัดสิน 3 ปุ่ม */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-800">
                     <button
-                      key={tIdx}
-                      onClick={() => handleAddQuickTag(tag)}
-                      className="text-[9px] bg-slate-900 hover:bg-slate-850 text-slate-300 px-2 py-1 rounded-lg border border-slate-850 hover:border-slate-700 transition font-medium"
+                      onClick={() => setConfirmStatus('passed')}
+                      disabled={isSaving}
+                      className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-black py-4 rounded-2xl text-sm transition shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2"
                     >
-                      {tag}
+                      <CheckCircle2 size={18} /> ผ่าน
                     </button>
-                  ))}
+
+                    <button
+                      onClick={() => setConfirmStatus('review')}
+                      disabled={isSaving}
+                      className="bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white font-black py-4 rounded-2xl text-sm transition shadow-lg shadow-amber-600/20 flex items-center justify-center gap-2"
+                    >
+                      <Clock size={18} /> พิจารณา
+                    </button>
+
+                    <button
+                      onClick={() => setConfirmStatus('failed')}
+                      disabled={isSaving}
+                      className="bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-black py-4 rounded-2xl text-sm transition shadow-lg shadow-red-600/20 flex items-center justify-center gap-2"
+                    >
+                      <XCircle size={18} /> ไม่ผ่าน
+                    </button>
+                  </div>
+
+                  <p className="text-[10px] text-slate-500 leading-relaxed">
+                    * หมายเหตุจะถูกบันทึกพร้อมกับการตัดสิน และอัปเดตในตารางรายชื่อทันที
+                  </p>
                 </div>
-              </div>
+              )}
 
-              {/* Comment text area */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-                <div className="lg:col-span-8">
-                  <textarea
-                    rows={1}
-                    placeholder="ป้อนรายละเอียดความเห็นของคณะกรรมการ เช่น แฟ้มผลงานโดดเด่นมาก มีประวัติแข่งขันยอดเยี่ยม..."
-                    value={teacherNoteInput}
-                    onChange={(e) => setTeacherNoteInput(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 transition font-medium resize-none max-h-[40px]"
-                  ></textarea>
-                </div>
-
-                {/* 3 Decision buttons (more compact layout) */}
-                <div className="lg:col-span-4 flex gap-2 w-full">
-                  <button
-                    onClick={() => requestStatusChange('passed')}
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-2.5 rounded-xl text-[10px] sm:text-xs transition shadow-lg shadow-emerald-600/10 flex items-center justify-center gap-1"
-                  >
-                    <CheckCircle2 size={13} /> ผ่าน
-                  </button>
-
-                  <button
-                    onClick={() => requestStatusChange('review')}
-                    className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-extrabold py-2.5 rounded-xl text-[10px] sm:text-xs transition shadow-lg shadow-amber-600/10 flex items-center justify-center gap-1"
-                  >
-                    <Clock size={13} /> พิจารณา
-                  </button>
-
-                  <button
-                    onClick={() => requestStatusChange('failed')}
-                    className="flex-1 bg-red-600 hover:bg-red-500 text-white font-extrabold py-2.5 rounded-xl text-[10px] sm:text-xs transition shadow-lg shadow-red-600/10 flex items-center justify-center gap-1"
-                  >
-                    <XCircle size={13} /> ไม่ผ่าน
-                  </button>
-                </div>
-              </div>
             </div>
 
           </div>
         </div>
       )}
 
-      {/* Decision Confirmation Modal Popup */}
-      {confirmModal && confirmModal.show && selectedApp && (
+      {/* Decision Confirmation Modal */}
+      {confirmStatus && selectedApp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fadeIn">
           <div className="bg-slate-900 border border-slate-850 rounded-3xl w-full max-w-md p-6 text-center space-y-5 shadow-2xl border-t-4 border-indigo-500">
-            
             <div className="w-13 h-13 rounded-2xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center mx-auto">
               <AlertTriangle size={28} className="animate-bounce text-indigo-400" />
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-base font-black text-slate-100">{confirmModal.title}</h3>
+              <h3 className="text-base font-black text-slate-100">
+                ยืนยันการประเมินเป็น &quot;{confirmStatus === 'passed' ? 'ผ่านการประเมิน' : confirmStatus === 'review' ? 'รอพิจารณา' : 'ไม่ผ่านการประเมิน'}&quot;
+              </h3>
               <p className="text-xs text-slate-400 leading-relaxed font-medium">
-                คุณกำลังประเมินและตัดสินเปลี่ยนสถานะสัมภาษณ์ของ <strong className="text-slate-200">{selectedApp.applicantName}</strong> 
-                <br /><span className="text-slate-500 text-[10px] mt-0.5 block">(สาขา {selectedApp.majorTitle})</span>
+                คุณกำลังตัดสินผลสัมภาษณ์ของ <strong className="text-slate-200">{selectedApp.applicantName}</strong>
+                <br /><span className="text-slate-500 text-[10px]">(สาขา {selectedApp.majorTitle})</span>
               </p>
             </div>
 
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 text-xs text-slate-300 text-left space-y-1.5">
+            <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 text-xs text-slate-300 text-left space-y-2">
               <span className="font-bold block text-indigo-400 text-[10px] uppercase tracking-wider">สรุปรายงานการตัดสิน:</span>
-              <p className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
-                • ผลลัพธ์สุดท้าย: 
+              <p className="font-semibold text-slate-200">
+                • ผลลัพธ์สุดท้าย:{' '}
                 <span className={`px-2 py-0.5 rounded text-[11px] font-black ${
-                  confirmModal.status === 'passed' ? 'bg-emerald-500/15 text-emerald-400' :
-                  confirmModal.status === 'review' ? 'bg-amber-500/15 text-amber-400' : 'bg-red-500/15 text-red-400'
+                  confirmStatus === 'passed' ? 'bg-emerald-500/15 text-emerald-400'
+                    : confirmStatus === 'review' ? 'bg-amber-500/15 text-amber-400'
+                      : 'bg-red-500/15 text-red-400'
                 }`}>
-                  {confirmModal.status === 'passed' ? 'ผ่านการประเมิน' : confirmModal.status === 'review' ? 'รอพิจารณาเพิ่ม' : 'ไม่ผ่านเกณฑ์'}
+                  {confirmStatus === 'passed' ? 'ผ่านการประเมิน' : confirmStatus === 'review' ? 'รอพิจารณา' : 'ไม่ผ่านการประเมิน'}
                 </span>
               </p>
-              {teacherNoteInput.trim() && (
-                <p className="text-[11px] text-slate-400 italic line-clamp-2 mt-1">
-                  • บันทึกคณะกรรมการ: "{teacherNoteInput}"
-                </p>
+              {noteInput.trim() && (
+                <p className="text-[11px] text-slate-400 italic line-clamp-3">• บันทึกคณะกรรมการ: &quot;{noteInput}&quot;</p>
               )}
-              <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-850 mt-2 italic">*หลังคลิกยืนยัน หน้าต่างผู้เข้าสอบจะปิดและกลับสู่หน้าหลักทันที</p>
             </div>
 
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex items-center gap-3">
               <button
-                onClick={() => setConfirmModal(null)}
+                onClick={() => setConfirmStatus(null)}
                 className="flex-1 bg-slate-800 hover:bg-slate-750 text-slate-300 font-bold py-2.5 rounded-xl text-xs transition"
               >
                 ยกเลิก
               </button>
-
               <button
-                onClick={executeStatusChange}
-                className={`flex-1 font-black py-2.5 rounded-xl text-xs transition text-white shadow-lg ${
-                  confirmModal.status === 'passed'
-                    ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
-                    : confirmModal.status === 'review'
-                    ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/20'
-                    : 'bg-red-600 hover:bg-red-500 shadow-red-600/20'
+                onClick={() => void saveDecision(
+                  confirmStatus,
+                  noteInput,
+                  `บันทึกการประเมินของ "${selectedApp.applicantName}" เป็น "${confirmStatus === 'passed' ? 'ผ่านการประเมิน' : confirmStatus === 'review' ? 'รอพิจารณา' : 'ไม่ผ่านการประเมิน'}" เรียบร้อยแล้ว`,
+                  true
+                )}
+                disabled={isSaving}
+                className={`flex-1 font-black py-2.5 rounded-xl text-xs transition text-white shadow-lg disabled:opacity-60 ${
+                  confirmStatus === 'passed' ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+                    : confirmStatus === 'review' ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/20'
+                      : 'bg-red-600 hover:bg-red-500 shadow-red-600/20'
                 }`}
               >
-                ยืนยันการตัดสิน
+                {isSaving ? 'กำลังบันทึก...' : 'ยืนยันการตัดสิน'}
               </button>
             </div>
-
           </div>
         </div>
       )}

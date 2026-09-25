@@ -36,7 +36,11 @@ export async function POST(request: Request) {
     }
 
     const subDir = isVideo ? 'videos' : 'audio';
-    const uploadDir = path.join(process.cwd(), 'public', 'uploads', subDir);
+    // Store recordings under data/uploads (bind-mounted to ./data on the host) instead of
+    // public/. Files written into public/ at runtime are NOT served by the Next.js standalone
+    // server (its public-file list is built when the server starts), and they are lost when
+    // the container is rebuilt. They are served by app/uploads/[...filepath]/route.ts instead.
+    const uploadDir = path.join(process.cwd(), 'data', 'uploads', subDir);
 
     // Create directory synchronously if it doesn't exist
     if (!fs.existsSync(uploadDir)) {

@@ -1,0 +1,5 @@
+# Shell scripts and Docker files must keep LF endings — CRLF breaks
+# `#!/bin/sh` inside Linux containers ("no such file or directory" on exec).
+*.sh text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf

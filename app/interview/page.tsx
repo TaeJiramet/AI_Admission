@@ -103,8 +103,10 @@ function InterviewContent() {
   // ─── Thai TTS (ResponsiveVoice + Web Speech API fallback) ───
   const { speak, cancel: cancelSpeech, isSpeaking: isSpeakingQuestion, ttsError } = useThaiSpeech();
 
-  // Collected per-question audio paths (uploaded after each question)
-  const [questionAudioPaths, setQuestionAudioPaths] = useState<string[]>([]);
+  // Collected per-question audio paths (uploaded after each question).
+  // Kept in a ref: React state is stale inside the async evaluation callback, which used to
+  // drop the last uploaded answer audio from the record sent to the API.
+  const questionAudioPathsRef = useRef<string[]>([]);
 
   // ─── Main Recorder (video+audio continuous) ───
   const startMainRecorder = (stream: MediaStream) => {
@@ -251,6 +253,7 @@ function InterviewContent() {
   useEffect(() => {
     if (step === 'interview' && !interviewIdRef.current) {
       interviewIdRef.current = `TCAS-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      questionAudioPathsRef.current = [];
     }
   }, [step]);
 
@@ -268,7 +271,7 @@ function InterviewContent() {
     if (mediaStreamRef.current && hasRecordingConsent) {
       const audioPath = await stopAndUploadQuestionAudio(currentQuestionIdx, interviewIdRef.current);
       if (audioPath) {
-        setQuestionAudioPaths((prev) => [...prev, audioPath]);
+        questionAudioPathsRef.current.push(audioPath);
       }
       // Restart per-question audio recorder for next question (if any)
       if (currentQuestionIdx < major.interviewQuestions.length - 1 && mediaStreamRef.current) {
@@ -306,8 +309,8 @@ function InterviewContent() {
         await saveInterviewRecording(interviewIdRef.current, recordingBlob);
       }
 
-      // Collect final question audio paths from state
-      const finalQuestionPaths = [...questionAudioPaths];
+      // Collect final question audio paths (ref is updated synchronously, state may lag behind)
+      const finalQuestionPaths = [...questionAudioPathsRef.current];
 
       // Call evaluate API
       try {
@@ -731,7 +734,7 @@ function InterviewContent() {
               <button onClick={() => router.push('/')} className="w-full sm:w-auto bg-slate-950 hover:bg-slate-800 text-slate-300 font-semibold px-5 py-3 rounded-2xl text-xs border border-slate-800 transition">กลับสู่กระดานเปิดรับสมัคร</button>
               <div className="flex items-center gap-3 w-full sm:w-auto">
                 <button onClick={handlePrint} className="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold px-5 py-3 rounded-2xl text-xs border border-slate-700 transition flex items-center justify-center gap-2"><Printer size={16} /> พิมพ์ใบบันทึกผล</button>
-                <button onClick={() => { setStep('interview'); setCurrentQuestionIdx(0); setQaTranscripts([]); setQuestionAudioPaths([]); resetSpeech(); interviewIdRef.current = ''; }}
+                <button onClick={() => { setStep('interview'); setCurrentQuestionIdx(0); setQaTranscripts([]); questionAudioPathsRef.current = []; resetSpeech(); interviewIdRef.current = ''; }}
                   className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-3 rounded-2xl text-xs transition shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2">
                   <RotateCcw size={16} /> ทดลองสัมภาษณ์อีกครั้ง
                 </button>
